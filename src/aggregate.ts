@@ -1,3 +1,5 @@
+import { deepFreeze } from "./utils";
+
 // ── Types ────────────────────────────────────────────────────────────────
 
 export interface IDomainEvent {
@@ -19,6 +21,15 @@ type HydratedProps<TProps, TEntities> = {
     : TProps[K];
 };
 
+interface SchemaLike<T> {
+  parse(data: unknown): T;
+}
+
+interface TypeLike<T> {
+  (data: unknown): T;
+  infer?: T;
+}
+
 export interface AggregateConfig<
   TProps extends { id: string },
   TEntities extends EntitiesMap<TProps>,
@@ -31,17 +42,16 @@ export interface AggregateConfig<
     (props: HydratedProps<TProps, TEntities>) => any
   > = {},
 > {
-  /** Human-readable name for debugging. */
   name: string;
-  /** Validates raw input and returns typed props. Throw on invalid data. */
-  validate: (data: unknown) => TProps;
-  /** Entity classes to hydrate nested data into. */
+  /** Zod / Valibot schema. Type inference + auto-setters from .shape. */
+  schema?: SchemaLike<TProps>;
+  /** ArkType type. Fastest validation path. */
+  type?: TypeLike<TProps>;
+  /** Generic validate function. */
+  validate?: (data: unknown) => TProps;
   entities?: TEntities;
-  /** Invariants checked on creation and after every action. Throw on violation. */
   invariants: Array<(props: HydratedProps<TProps, TEntities>) => void>;
-  /** Domain actions. Return `{ event }` to record a domain event. */
   actions: TActions;
-  /** Derived (computed) getters. */
   computed?: TComputed;
 }
 
@@ -57,7 +67,24 @@ type ComputedGetters<TComputed> = TComputed extends Record<string, any>
 const aggregateProps = new WeakMap<object, unknown>();
 const aggregateEvents = new WeakMap<object, IDomainEvent[]>();
 
-// ── Hydration helper ────────────────────────────────────────────────────
+// ── Helpers ─────────────────────────────────────────────────────────────
+
+function resolveValidator<T>(config: {
+  schema?: SchemaLike<T>;
+  type?: TypeLike<T>;
+  validate?: (data: unknown) => T;
+}): (data: unknown) => T {
+  if (config.schema) return (d) => config.schema!.parse(d);
+  if (config.type) {
+    const t = config.type as any;
+    if (typeof t.assert === "function") return (d) => t.assert(d) as T;
+    return (d) => config.type!(d);
+  }
+  if (config.validate) return config.validate;
+  throw new Error(
+    "Aggregate config must have one of: schema, type, or validate",
+  );
+}
 
 function hydrate<TProps, TEntities extends EntitiesMap<TProps>>(
   props: TProps,
@@ -78,24 +105,6 @@ function hydrate<TProps, TEntities extends EntitiesMap<TProps>>(
 
 // ── Factory ──────────────────────────────────────────────────────────────
 
-/**
- * Creates an Aggregate class from a declarative config.
- *
- * Aggregates are the transactional boundary — they enforce invariants,
- * hydrate nested entities, and collect domain events.
- *
- * @example
- * ```ts
- * const Order = createAggregate({
- *   name: "Order",
- *   validate: (d) => z.object({ id: z.string(), items: z.array(...) }).parse(d),
- *   invariants: [(props) => { if (props.items.length === 0) throw ... }],
- *   actions: {
- *     addItem: (draft, item) => { draft.items.push(item); return { event: ... }; },
- *   },
- * });
- * ```
- */
 export function createAggregate<
   TProps extends { id: string },
   TEntities extends EntitiesMap<TProps>,
@@ -108,6 +117,8 @@ export function createAggregate<
     (props: HydratedProps<TProps, TEntities>) => any
   > = {},
 >(config: AggregateConfig<TProps, TEntities, TActions, TComputed>) {
+  const validate = resolveValidator(config);
+
   class Aggregate {
     private constructor(props: HydratedProps<TProps, TEntities>) {
       aggregateProps.set(this, props);
@@ -115,7 +126,7 @@ export function createAggregate<
     }
 
     static create(data: unknown) {
-      const raw = config.validate(data);
+      const raw = validate(data);
       const hydrated = hydrate(raw, config.entities);
 
       for (const inv of config.invariants) {
@@ -183,19 +194,16 @@ export function createAggregate<
             TProps,
             TEntities
           >;
-          // Shallow copy
           const draft = { ...current } as HydratedProps<TProps, TEntities>;
 
           const result = (fn as (...a: unknown[]) => any)(draft, ...args);
 
-          // Record domain event if action returned one
           if (result && (result as any).event) {
             const events = aggregateEvents.get(this) ?? [];
             events.push((result as any).event as IDomainEvent);
             aggregateEvents.set(this, events);
           }
 
-          // Re-check invariants
           for (const inv of config.invariants) {
             inv(draft);
           }

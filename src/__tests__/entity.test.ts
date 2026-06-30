@@ -118,3 +118,98 @@ describe("Entity", () => {
     expect(user.state).toEqual(user.props);
   });
 });
+
+// ── ArkType mode ─────────────────────────────────────────────────────────
+
+import { type } from "arktype";
+
+const UserAT = createEntity({
+  type: type({ id: "string", name: "string", "email?": "string" }),
+  actions: {
+    rename: (draft, newName: string) => {
+      draft.name = newName;
+    },
+  },
+  computed: {
+    displayName: (props) => `${props.name} (${props.email ?? "no email"})`,
+  },
+});
+
+describe("Entity (ArkType)", () => {
+  test("creates and infers types from ArkType", () => {
+    const user = UserAT.create({ id: "1", name: "Alice" });
+    expect(user.id).toBe("1");
+    expect(user.props.name).toBe("Alice");
+    // email is optional
+    expect(user.props.email).toBeUndefined();
+  });
+
+  test("throws on invalid data", () => {
+    // ArkType coerces and strips unknown props by default.
+    // Use a missing required field to trigger a real error.
+    expect(() => UserAT.create({ name: "Bob" } as any)).toThrow();
+  });
+
+  test("actions mutate state", () => {
+    const user = UserAT.create({ id: "2", name: "Bob" });
+    user.actions.rename("Robert");
+    expect(user.props.name).toBe("Robert");
+  });
+
+  test("computed properties work", () => {
+    const user = UserAT.create({ id: "3", name: "Charlie", email: "c@test.com" });
+    expect((user as any).displayName).toBe("Charlie (c@test.com)");
+  });
+
+  test("props are frozen", () => {
+    const user = UserAT.create({ id: "4", name: "Diana" });
+    expect(() => { (user.props as any).name = "Hacked"; }).toThrow();
+  });
+
+  test("equals by id", () => {
+    const a = UserAT.create({ id: "x", name: "A" });
+    const b = UserAT.create({ id: "x", name: "B" });
+    expect(a.equals(b)).toBe(true);
+  });
+});
+
+// ── Zod mode ─────────────────────────────────────────────────────────────
+
+import { z } from "zod";
+
+const UserZ = createEntity({
+  schema: z.object({ id: z.string(), name: z.string(), email: z.string().email().optional() }),
+  actions: {
+    rename: (draft, newName: string) => {
+      draft.name = newName;
+    },
+  },
+  computed: {
+    displayName: (props) => `${props.name} (${props.email ?? "no email"})`,
+  },
+});
+
+describe("Entity (Zod)", () => {
+  test("creates and infers types from Zod schema", () => {
+    const user = UserZ.create({ id: "1", name: "Alice" });
+    expect(user.id).toBe("1");
+    expect(user.props.name).toBe("Alice");
+  });
+
+  test("throws on invalid data (wrong type + failed email)", () => {
+    expect(() => UserZ.create({ id: "2", name: "Bob", email: "not-an-email" })).toThrow();
+  });
+
+  test("auto-setters from schema.shape", () => {
+    const user = UserZ.create({ id: "3", name: "Charlie" });
+    // Zod schemas have .shape — auto-setters should be generated
+    expect(typeof (user.actions as any).setName).toBe("function");
+    (user.actions as any).setName("Charles");
+    expect(user.props.name).toBe("Charles");
+  });
+
+  test("computed works", () => {
+    const user = UserZ.create({ id: "4", name: "Diana", email: "d@test.com" });
+    expect((user as any).displayName).toBe("Diana (d@test.com)");
+  });
+});

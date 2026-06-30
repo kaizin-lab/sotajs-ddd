@@ -1,29 +1,57 @@
-/**
- * A BrandedId is a typed wrapper around a string ID value.
- *
- * It prevents accidentally mixing up different ID types
- * (e.g., passing a UserId where a ProductId is expected).
- *
- * Zero dependencies — the `validate` callback lets you plug in
- * any validation library or write a plain function.
- *
- * @example
- * ```ts
- * const UserId = createBrandedId("UserId", (v: string) => {
- *   if (!/^[a-z0-9-]+$/.test(v)) throw new Error("Invalid UserId");
- *   return v;
- * });
- * ```
- */
+// ── Types ───────────────────────────────────────────────────────────────
+
+interface SchemaLike<T> {
+  parse(data: unknown): T;
+}
+
+interface TypeLike<T> {
+  (data: unknown): T;
+  infer?: T;
+}
 
 export interface BrandedIdConfig {
   /** A unique brand string literal for TypeScript branding. */
   brand: string;
-  /** Validates the raw string and returns a sanitized value. Throw on invalid. */
-  validate: (value: string) => string;
+  /** Zod / Valibot schema for the ID value. */
+  schema?: SchemaLike<string>;
+  /** ArkType type for the ID value. Fastest. */
+  type?: TypeLike<string>;
+  /** Generic validate function. */
+  validate?: (value: string) => string;
 }
 
+function resolveValidator(config: BrandedIdConfig): (value: string) => string {
+  if (config.schema) return (v) => config.schema!.parse(v) as string;
+  if (config.type) {
+    const t = config.type as any;
+    if (typeof t.assert === "function") return (v) => t.assert(v) as string;
+    return (v) => config.type!(v) as string;
+  }
+  if (config.validate) return config.validate;
+  throw new Error(
+    "BrandedId config must have one of: schema, type, or validate",
+  );
+}
+
+/**
+ * Creates a BrandedId class — typed identity wrappers.
+ *
+ * Supports three validation modes:
+ * - `schema` — Zod / Valibot (`.parse()`)
+ * - `type` — ArkType (callable, fastest)
+ * - `validate` — custom function
+ *
+ * @example ArkType
+ * ```ts
+ * const UserId = createBrandedId({
+ *   brand: "UserId",
+ *   type: type("string"),
+ * });
+ * ```
+ */
 export function createBrandedId(config: BrandedIdConfig) {
+  const validate = resolveValidator(config);
+
   type Branded = string & { readonly __brand: typeof config.brand };
 
   class BrandedId {
@@ -34,7 +62,7 @@ export function createBrandedId(config: BrandedIdConfig) {
     }
 
     static create(raw: string): BrandedId {
-      const validated = config.validate(raw);
+      const validated = validate(raw);
       return new BrandedId(validated as Branded);
     }
 
@@ -51,11 +79,8 @@ export function createBrandedId(config: BrandedIdConfig) {
     }
   }
 
-  // Expose brand for type-level usage
-  type IdType = BrandedId;
-
   return BrandedId as {
     new (): never;
-    create(value: string): IdType;
+    create(value: string): BrandedId;
   } & { readonly __brand: typeof config.brand };
 }

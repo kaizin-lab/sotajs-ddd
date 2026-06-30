@@ -11,13 +11,37 @@ export type PropertySetters<TProps extends { id: string }> = {
   ) => void;
 };
 
+/** A Zod-like schema — has a .parse() method. */
+interface SchemaLike<T> {
+  parse(data: unknown): T;
+}
+
+/** An ArkType-like type — callable as a function. */
+interface TypeLike<T> {
+  (data: unknown): T;
+  infer?: T; // ArkType 2.x exposes .infer
+}
+
 export interface EntityConfig<
   TProps extends { id: string },
   TActions extends Record<string, (props: TProps, ...args: any[]) => void>,
   TComputed extends Record<string, (props: TProps) => any> = {},
 > {
-  /** Validates raw input and returns typed props. Throw on invalid data. */
-  validate: (data: unknown) => TProps;
+  /**
+   * Zod / Valibot schema.
+   * Provides automatic type inference + auto-setters via schema.shape.
+   */
+  schema?: SchemaLike<TProps>;
+  /**
+   * ArkType type.
+   * Provides automatic type inference. Fastest validation path.
+   */
+  type?: TypeLike<TProps>;
+  /**
+   * Generic validate function. Use when schema/type are not provided,
+   * or with any other validation library.
+   */
+  validate?: (data: unknown) => TProps;
   /** Domain actions that mutate a draft copy of props. */
   actions: TActions;
   /** Derived (computed) getters. */
@@ -31,6 +55,28 @@ type ComputedGetters<TComputed> = TComputed extends Record<string, any>
         : never;
     }
   : {};
+
+// ── Validation resolver ──────────────────────────────────────────────────
+
+function resolveValidator<T>(config: {
+  schema?: SchemaLike<T>;
+  type?: TypeLike<T>;
+  validate?: (data: unknown) => T;
+}): (data: unknown) => T {
+  if (config.schema) return (d) => config.schema!.parse(d);
+  if (config.type) {
+    // ArkType returns errors instead of throwing; use .assert() when available
+    const t = config.type as any;
+    if (typeof t.assert === "function") {
+      return (d) => t.assert(d) as T;
+    }
+    return (d) => config.type!(d);
+  }
+  if (config.validate) return config.validate;
+  throw new Error(
+    "Entity config must have one of: schema, type, or validate",
+  );
+}
 
 // ── Auto-setters ─────────────────────────────────────────────────────────
 
@@ -51,24 +97,55 @@ function generateSetters<TProps extends Record<string, unknown>>(
   return setters;
 }
 
+function resolveAutoSetters<TProps extends { id: string }>(
+  config: EntityConfig<TProps, any, any>,
+  validate: (data: unknown) => TProps,
+): Record<string, (props: TProps, value: unknown) => void> {
+  // Zod-like schema with .shape — introspect keys directly (zero overhead)
+  if (config.schema && "shape" in (config.schema as any)) {
+    const shape = (config.schema as any).shape as Record<string, unknown>;
+    const sample = {} as Record<string, unknown>;
+    sample.id = "any";
+    for (const key of Object.keys(shape)) {
+      if (key !== "id") sample[key] = undefined;
+    }
+    return generateSetters(sample) as any;
+  }
+
+  // Try validate({ id: "any" }) to discover keys
+  try {
+    const sample = validate({ id: "any" });
+    return generateSetters(
+      sample as unknown as Record<string, unknown>,
+    ) as any;
+  } catch {
+    return {};
+  }
+}
+
 // ── Factory ──────────────────────────────────────────────────────────────
 
 /**
  * Creates an Entity class from a declarative config.
  *
- * Entities have identity (id) and mutable state, changed only through
- * defined actions. Zero runtime dependencies — all state management
- * is done with plain objects and shallow copies.
+ * Supports three validation modes:
+ * - `schema` — Zod / Valibot (`.parse()`, auto-setters from `.shape`)
+ * - `type` — ArkType (fastest, callable)
+ * - `validate` — any custom function
  *
- * @example
+ * @example Zod
  * ```ts
- * import { z } from "zod";
- *
  * const User = createEntity({
- *   validate: (data) => z.object({ id: z.string(), name: z.string() }).parse(data),
- *   actions: {
- *     rename: (draft, name: string) => { draft.name = name; },
- *   },
+ *   schema: z.object({ id: z.string(), name: z.string() }),
+ *   actions: { rename: (draft, name) => { draft.name = name; } },
+ * });
+ * ```
+ *
+ * @example ArkType
+ * ```ts
+ * const User = createEntity({
+ *   type: type({ id: "string", name: "string" }),
+ *   actions: { rename: (draft, name) => { draft.name = name; } },
  * });
  * ```
  */
@@ -77,18 +154,8 @@ export function createEntity<
   TActions extends Record<string, (props: TProps, ...args: any[]) => void>,
   TComputed extends Record<string, (props: TProps) => any> = {},
 >(config: EntityConfig<TProps, TActions, TComputed>) {
-  // Try to infer property keys from a minimal sample.
-  // If the validator rejects a bare { id } object, auto-setters
-  // are skipped — users can define setters explicitly in actions.
-  let autoSetters: Record<string, (props: TProps, value: unknown) => void> = {};
-  try {
-    const sample = config.validate({ id: "any" });
-    autoSetters = generateSetters(
-      sample as unknown as Record<string, unknown>,
-    ) as Record<string, (props: TProps, value: unknown) => void>;
-  } catch {
-    // Validator is strict; no auto-setters.
-  }
+  const validate = resolveValidator(config);
+  const autoSetters = resolveAutoSetters(config, validate);
 
   const allActions = { ...config.actions, ...autoSetters } as Record<
     string,
@@ -101,7 +168,7 @@ export function createEntity<
     }
 
     static create(data: unknown): Entity {
-      const props = config.validate(data);
+      const props = validate(data);
       return new Entity(props);
     }
 
@@ -139,7 +206,6 @@ export function createEntity<
       for (const [name, fn] of Object.entries(allActions)) {
         actionMethods[name] = (...args: unknown[]) => {
           const current = entityProps.get(this) as TProps;
-          // Shallow copy — actions mutate this draft:
           const draft = { ...current } as TProps;
           fn(draft, ...args);
           entityProps.set(this, draft);
@@ -167,7 +233,7 @@ export function createEntity<
   type EntityInstance = Entity & ComputedGetters<TComputed>;
 
   return Entity as unknown as {
-    new (): never; // private constructor
+    new (): never;
     create(data: unknown): EntityInstance;
   };
 }

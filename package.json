@@ -1,0 +1,47 @@
+{
+  "name": "@sotajs/ddd",
+  "version": "0.1.0",
+  "description": "Zero-dependency TypeScript library for Domain-Driven Design: Entity, Aggregate, Value Object, and BrandedId",
+  "keywords": [
+    "ddd",
+    "domain-driven-design",
+    "entity",
+    "aggregate",
+    "value-object",
+    "branded-id",
+    "typescript"
+  ],
+  "license": "MIT",
+  "author": "Max Dev <maxdev1@example.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jefo/sotajs-ddd.git"
+  },
+  "main": "dist/index.js",
+  "module": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "require": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "files": [
+    "dist/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "bun test",
+    "prepublishOnly": "npm run build"
+  },
+  "peerDependencies": {
+    "typescript": "^5.0.0"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.0.0"
+  }
+}

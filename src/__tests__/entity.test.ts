@@ -1,0 +1,120 @@
+import { describe, expect, test } from "bun:test";
+import { createEntity } from "../entity";
+
+// Simple inline validator (no zod needed)
+const validateUser = (data: unknown) => {
+  if (typeof data !== "object" || data === null) throw new Error("Not an object");
+  const d = data as Record<string, unknown>;
+  if (typeof d.id !== "string") throw new Error("id must be string");
+  if (typeof d.name !== "string") throw new Error("name must be string");
+  if ("email" in d && typeof d.email !== "string") throw new Error("email must be string");
+  return { id: d.id, name: d.name, email: d.email as string | undefined } as {
+    id: string;
+    name: string;
+    email?: string;
+  };
+};
+
+const User = createEntity({
+  validate: validateUser,
+  actions: {
+    rename: (draft, newName: string) => {
+      draft.name = newName;
+    },
+    setEmail: (draft, email: string) => {
+      draft.email = email;
+    },
+  },
+});
+
+describe("Entity", () => {
+  test("creates an entity with valid data", () => {
+    const user = User.create({ id: "1", name: "Alice" });
+    expect(user.id).toBe("1");
+    expect(user.props.name).toBe("Alice");
+    expect(user.props.email).toBeUndefined();
+  });
+
+  test("throws on invalid data", () => {
+    expect(() => User.create({ id: 123, name: "Bob" })).toThrow();
+    expect(() => User.create({ name: "NoId" })).toThrow();
+    expect(() => User.create(null)).toThrow();
+  });
+
+  test("actions mutate state", () => {
+    const user = User.create({ id: "2", name: "Bob" });
+    user.actions.rename("Robert");
+    expect(user.props.name).toBe("Robert");
+  });
+
+  test("multiple actions chain correctly", () => {
+    const user = User.create({ id: "3", name: "Charlie", email: "old@test.com" });
+    user.actions.rename("Charles");
+    user.actions.setEmail("new@test.com");
+    expect(user.props.name).toBe("Charles");
+    expect(user.props.email).toBe("new@test.com");
+  });
+
+  test("auto-setters skip when validator is strict (requires all fields)", () => {
+    // With a strict validator, auto-setters should not be generated
+    // (calling validate({ id: "any" }) fails)
+    const user = User.create({ id: "4", name: "Diana" });
+    // setName should NOT exist — strict validator rejects { id: "any" }
+    expect((user.actions as any).setName).toBeUndefined();
+  });
+
+  test("auto-setters generated when validator accepts bare { id }", () => {
+    const LenientEntity = createEntity({
+      validate: (data: unknown) => {
+        const d = data as Record<string, unknown>;
+        return {
+          id: d.id as string,
+          name: (d.name as string) ?? "unknown",
+          age: (d.age as number) ?? 0,
+        };
+      },
+      actions: {},
+    });
+    const e = LenientEntity.create({ id: "x", name: "Test", age: 25 });
+    // Auto-setters should exist for non-id properties
+    expect(typeof (e.actions as any).setName).toBe("function");
+    expect(typeof (e.actions as any).setAge).toBe("function");
+    (e.actions as any).setName("Updated");
+    expect(e.props.name).toBe("Updated");
+  });
+
+  test("props are frozen (immutable)", () => {
+    const user = User.create({ id: "5", name: "Eve" });
+    expect(() => {
+      (user.props as any).name = "Hacked";
+    }).toThrow();
+  });
+
+  test("equals checks identity by id", () => {
+    const a = User.create({ id: "1", name: "Alice" });
+    const b = User.create({ id: "1", name: "Bob" });
+    const c = User.create({ id: "2", name: "Alice" });
+    expect(a.equals(b)).toBe(true);
+    expect(a.equals(c)).toBe(false);
+    expect(a.equals(null)).toBe(false);
+  });
+
+  test("computed properties work", () => {
+    const UserWithComputed = createEntity({
+      validate: validateUser,
+      actions: {
+        rename: (d, n: string) => { d.name = n; },
+      },
+      computed: {
+        displayName: (props) => `${props.name} (${props.email ?? "no email"})`,
+      },
+    });
+    const user = UserWithComputed.create({ id: "6", name: "Frank", email: "f@test.com" });
+    expect((user as any).displayName).toBe("Frank (f@test.com)");
+  });
+
+  test("state getter (deprecated) == props", () => {
+    const user = User.create({ id: "7", name: "Grace" });
+    expect(user.state).toEqual(user.props);
+  });
+});

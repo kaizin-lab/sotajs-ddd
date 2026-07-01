@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1080, height=1920">
+<title>Lost Update Race — Транзакции</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  :root {
+    --bg: #0D0D0D;
+    --code-green: #58C67A;
+    --text: #EAEAEA;
+    --text-dim: #666666;
+    --accent: #FF4444;
+    --split-line: #333333;
+  }
+
+  body {
+    background: #000;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    overflow: hidden;
+  }
+
+  #canvas {
+    position: relative;
+    width: 1080px;
+    height: 1920px;
+    background: var(--bg);
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    color: var(--text);
+  }
+
+  #canvas > * {
+    position: absolute;
+  }
+</style>
+</head>
+<body>
+<div id="canvas"></div>
+
+<script>
+// ═══════════════════════════════════════════
+// CONSTANTS
+// ═══════════════════════════════════════════
+const W = 1080, H = 1920;
+const DURATION = 26; // total seconds
+const BG = '#0D0D0D';
+const CODE_GREEN = '#58C67A';
+const TEXT = '#EAEAEA';
+const TEXT_DIM = '#666666';
+const ACCENT = '#FF4444';
+const SPLIT_LINE = '#333333';
+const MONO = "'SF Mono', 'Fira Code', 'Cascadia Code', 'JetBrains Mono', 'Consolas', monospace";
+
+const canvas = document.getElementById('canvas');
+
+// ═══════════════════════════════════════════
+// SCENE DEFINITIONS
+// ═══════════════════════════════════════════
+// Each scene: { start, end, render(t) } where t is LOCAL time 0→duration
+const SCENES = [];
+
+// Scene 1: Setup — "Транзакции? Легко." (0–4.5s)
+SCENES.push({
+  start: 0, end: 4.5,
+  render(t) {
+    const dur = 4.5;
+    const el = ensureLayer('scene1');
+
+    // Title: "Транзакции? Легко." (0–1.5s)
+    const titleAlpha = clampMap(t, 0, 0.5, 0, 1);
+    const titleEl = ensureChild(el, 'title', 'div');
+    setText(titleEl, 'Транзакции? Легко.', {
+      fontSize: 64, fontWeight: 900, color: TEXT,
+      textAlign: 'center', width: '100%',
+      top: '280px', opacity: titleAlpha,
+      letterSpacing: '0.02em',
+    });
+
+    // Code block: BEGIN / SELECT balance / UPDATE balance SET balance = balance - 300 / COMMIT (0.5–3.0s)
+    const codeLines = [
+      { text: 'BEGIN;',                        t: 0.5,  color: TEXT_DIM },
+      { text: 'SELECT balance FROM accounts',  t: 0.9,  color: TEXT_DIM },
+      { text: '  WHERE id = 1;',               t: 1.1,  color: TEXT_DIM },
+      { text: 'UPDATE accounts',                t: 1.5,  color: CODE_GREEN },
+      { text: '  SET balance = balance - 300',  t: 1.7,  color: CODE_GREEN },
+      { text: '  WHERE id = 1;',                t: 1.9,  color: CODE_GREEN },
+      { text: 'COMMIT;',                       t: 2.3,  color: TEXT_DIM },
+    ];
+
+    const codeEl = ensureChild(el, 'code', 'div');
+    codeEl.style.cssText = `
+      position:absolute; top:460px; left:50%; transform:translateX(-50%);
+      font-family:${MONO}; font-size:30px; line-height:1.7;
+      text-align:left; white-space:pre;
+    `;
+
+    let codeHTML = '';
+    for (const line of codeLines) {
+      const alpha = clampMap(t, line.t, line.t + 0.3, 0, 1);
+      codeHTML += `<div style="opacity:${alpha};color:${line.color}">${line.text}</div>`;
+    }
+    codeEl.innerHTML = codeHTML;
+
+    // "Изолировано. Атомарно. Надёжно." (2.8–4.3s)
+    const words = ['Изолировано.', 'Атомарно.', 'Надёжно.'];
+    let summaryHTML = '<div style="display:flex;gap:40px;justify-content:center">';
+    for (let i = 0; i < words.length; i++) {
+      const wordT = 2.8 + i * 0.4;
+      const alpha = clampMap(t, wordT, wordT + 0.3, 0, 1);
+      const yOff = clampMap(t, wordT, wordT + 0.3, 30, 0);
+      summaryHTML += `<span style="opacity:${alpha};transform:translateY(${yOff}px);display:inline-block;
+        font-size:32px;font-weight:600;color:${TEXT};letter-spacing:0.04em">${words[i]}</span>`;
+    }
+    summaryHTML += '</div>';
+
+    const summaryEl = ensureChild(el, 'summary', 'div');
+    summaryEl.style.cssText = `position:absolute;top:920px;width:100%;text-align:center;`;
+    summaryEl.innerHTML = summaryHTML;
+
+    // Fade code out after 3.2s
+    if (t > 3.2) {
+      codeEl.style.opacity = clampMap(t, 3.2, 3.8, 1, 0);
+    } else {
+      codeEl.style.opacity = 1;
+    }
+  }
+});
+
+// Scene 2: Destabilize — "Где деньги?" (4.5–11.5s)
+SCENES.push({
+  start: 4.5, end: 11.5,
+  render(t) {
+    const dur = 7;
+    const el = ensureLayer('scene2');
+
+    // Split screen line (4.5–11.5)
+    const lineEl = ensureChild(el, 'split-line', 'div');
+    const lineAlpha = clampMap(t, 0, 0.3, 0, 1);
+    lineEl.style.cssText = `
+      position:absolute; left:50%; top:0; width:2px; height:100%;
+      background:${SPLIT_LINE}; opacity:${lineAlpha};
+      transform:translateX(-50%);
+    `;
+
+    // Labels
+    const labelA = ensureChild(el, 'label-a', 'div');
+    setText(labelA, 'Пользователь А', {
+      fontSize: 28, color: TEXT_DIM, fontWeight: 600,
+      top: '120px', left: '140px', textAlign: 'center', width: '320px',
+      opacity: clampMap(t, 0.2, 0.5, 0, 1),
+    });
+
+    const labelB = ensureChild(el, 'label-b', 'div');
+    setText(labelB, 'Пользователь Б', {
+      fontSize: 28, color: TEXT_DIM, fontWeight: 600,
+      top: '120px', left: '620px', textAlign: 'center', width: '320px',
+      opacity: clampMap(t, 0.2, 0.5, 0, 1),
+    });
+
+    // Balance displays
+    function renderBalanceBox(parentId, side, balance, tShow, tUpdate, newBalance, updateT) {
+      const box = ensureChild(el, parentId, 'div');
+      const showAlpha = clampMap(t, tShow, tShow + 0.3, 0, 1);
+      const left = side === 'left' ? '140px' : '620px';
+
+      let displayBalance = balance;
+      if (t >= updateT) {
+        const morphProgress = clampMap(t, updateT, updateT + 0.6, 0, 1);
+        displayBalance = Math.round(balance + (newBalance - balance) * easeOut(morphProgress));
+      }
+
+      box.style.cssText = `
+        position:absolute; top:220px; left:${left}; width:320px;
+        text-align:center; opacity:${showAlpha};
+      `;
+
+      box.innerHTML = `
+        <div style="font-size:20px;color:${TEXT_DIM};margin-bottom:16px;letter-spacing:0.05em">БАЛАНС</div>
+        <div style="font-size:96px;font-weight:900;color:${TEXT};
+          font-family:${MONO};letter-spacing:-0.02em;
+          transition:color 0.1s">${displayBalance} ₽</div>
+      `;
+    }
+
+    // A: shows 500, then updates to 200 at t=3.0
+    renderBalanceBox('bal-a', 'left', 500, 0.5, 200, 3.0);
+    // B: shows 500, then updates to 100 at t=4.0 (later than A)
+    renderBalanceBox('bal-b', 'right', 500, 0.5, 100, 4.0);
+
+    // Operation labels under balances
+    const opA = ensureChild(el, 'op-a', 'div');
+    const opAAlpha = clampMap(t, 2.5, 2.8, 0, 1);
+    setText(opA, '−300 → 200', {
+      fontSize: 26, color: ACCENT, fontWeight: 600,
+      top: '440px', left: '140px', width: '320px', textAlign: 'center',
+      opacity: opAAlpha, fontFamily: MONO,
+    });
+
+    const opB = ensureChild(el, 'op-b', 'div');
+    const opBAlpha = clampMap(t, 3.5, 3.8, 0, 1);
+    setText(opB, '−400 → 100', {
+      fontSize: 26, color: ACCENT, fontWeight: 600,
+      top: '440px', left: '620px', width: '320px', textAlign: 'center',
+      opacity: opBAlpha, fontFamily: MONO,
+    });
+
+    // Final balance reveal (5.0–11.5)
+    const finalLabel = ensureChild(el, 'final-label', 'div');
+    const finalLabelAlpha = clampMap(t, 5.0, 5.3, 0, 1);
+    setText(finalLabel, 'Финальный баланс', {
+      fontSize: 24, color: TEXT_DIM, fontWeight: 600,
+      top: '600px', width: '100%', textAlign: 'center',
+      opacity: finalLabelAlpha, letterSpacing: '0.06em',
+    });
+
+    const finalBal = ensureChild(el, 'final-bal', 'div');
+    const finalBalAlpha = clampMap(t, 5.3, 5.6, 0, 1);
+    finalBal.style.cssText = `
+      position:absolute; top:670px; width:100%; text-align:center;
+      opacity:${finalBalAlpha};
+    `;
+    finalBal.innerHTML = `<span style="font-size:120px;font-weight:900;color:${TEXT};font-family:${MONO}">100 ₽</span>`;
+
+    // The LOST 300 — ONLY COLORED ELEMENT (6.5–11.5)
+    const lostEl = ensureChild(el, 'lost-300', 'div');
+    const lostAlpha = clampMap(t, 6.5, 7.0, 0, 1);
+    // Pulse between 7.0–9.0
+    let pulse = 1;
+    if (t >= 7.0 && t < 9.0) {
+      const phase = (t - 7.0) * 3; // 3 pulses per 2 seconds
+      pulse = 1 + 0.15 * Math.sin(phase * Math.PI * 2);
+    }
+    const lostY = 880;
+    lostEl.style.cssText = `
+      position:absolute; top:${lostY}px; width:100%; text-align:center;
+      opacity:${lostAlpha}; transform:scale(${pulse});
+    `;
+    lostEl.innerHTML = `<span style="font-size:160px;font-weight:900;color:${ACCENT};font-family:${MONO};letter-spacing:-0.03em">300</span>`;
+
+    // "Было 500. Стало 100. Где 300?" (9.5–11.5)
+    const questionEl = ensureChild(el, 'question', 'div');
+    const qAlpha = clampMap(t, 9.5, 10.0, 0, 1);
+
+    // After 10.2s, shrink the 300 and move it into the question
+    if (t >= 10.2) {
+      const shrink = clampMap(t, 10.2, 10.8, 160, 64);
+      const moveY = clampMap(t, 10.2, 10.8, lostY, 1080);
+      lostEl.style.top = moveY + 'px';
+      lostEl.querySelector('span').style.fontSize = shrink + 'px';
+    }
+
+    questionEl.style.cssText = `
+      position:absolute; top:1050px; width:100%; text-align:center;
+      opacity:${qAlpha};
+    `;
+
+    const phrase1Alpha = clampMap(t, 9.5, 9.8, 0, 1);
+    const phrase2Alpha = clampMap(t, 10.0, 10.3, 0, 1);
+    const phrase3Alpha = clampMap(t, 10.5, 10.8, 0, 1);
+
+    questionEl.innerHTML = `
+      <div style="font-size:36px;color:${TEXT_DIM};margin-bottom:8px;opacity:${phrase1Alpha}">Было 500. Стало 100.</div>
+      <div style="font-size:56px;font-weight:900;color:${TEXT};opacity:${phrase2Alpha};letter-spacing:0.02em">Где <span style="color:${ACCENT}">300</span>?</div>
+    `;
+  }
+});
+
+// Scene 3: Reveal — "Почему база данных это разрешила?" (11.5–17s)
+SCENES.push({
+  start: 11.5, end: 17,
+  render(t) {
+    const el = ensureLayer('scene3');
+
+    // Question (0–5.5)
+    const qAlpha = clampMap(t, 0, 0.5, 0, 1);
+    const qEl = ensureChild(el, 'question', 'div');
+    setText(qEl, 'Почему база данных это разрешила?', {
+      fontSize: 42, fontWeight: 700, color: TEXT,
+      top: '140px', width: '100%', textAlign: 'center',
+      opacity: qAlpha, letterSpacing: '0.02em',
+    });
+
+    // Isolation levels table (1.0–5.5)
+    const tableAlpha = clampMap(t, 1.0, 1.5, 0, 1);
+    const tableEl = ensureChild(el, 'table', 'div');
+    tableEl.style.cssText = `
+      position:absolute; top:300px; left:50%; transform:translateX(-50%);
+      width:880px; opacity:${tableAlpha};
+    `;
+
+    const levels = [
+      { name: 'READ UNCOMMITTED', highlight: false },
+      { name: 'READ COMMITTED',    highlight: true },
+      { name: 'REPEATABLE READ',   highlight: false },
+      { name: 'SERIALIZABLE',      highlight: false },
+    ];
+
+    let tableHTML = '';
+    for (let i = 0; i < levels.length; i++) {
+      const lvl = levels[i];
+      const rowAlpha = clampMap(t, 1.2 + i * 0.2, 1.5 + i * 0.2, 0, 1);
+      const bg = lvl.highlight ? 'rgba(88,198,122,0.08)' : 'transparent';
+      const border = lvl.highlight ? `2px solid ${CODE_GREEN}` : `1px solid ${SPLIT_LINE}`;
+      tableHTML += `
+        <div style="padding:20px 28px;margin-bottom:8px;background:${bg};border:${border};
+          border-radius:8px;opacity:${rowAlpha};
+          font-family:${MONO};font-size:24px;color:${lvl.highlight ? CODE_GREEN : TEXT_DIM};
+          display:flex;justify-content:space-between;align-items:center">
+          <span>${lvl.name}</span>
+          <span style="font-size:18px;color:${lvl.highlight ? CODE_GREEN : TEXT_DIM}">
+            ${lvl.highlight ? '← ТВОЙ ДЕФОЛТ' : ''}
+          </span>
+        </div>`;
+    }
+    tableEl.innerHTML = tableHTML;
+
+    // Guarantees text (3.5–5.5)
+    const guaranteeAlpha = clampMap(t, 3.5, 3.8, 0, 1);
+    const guaranteeEl = ensureChild(el, 'guarantee', 'div');
+    guaranteeEl.style.cssText = `
+      position:absolute; top:820px; left:100px; width:880px; opacity:${guaranteeAlpha};
+    `;
+
+    const noGuaranteeAlpha = clampMap(t, 4.0, 4.3, 0, 1);
+    guaranteeEl.innerHTML = `
+      <div style="font-size:22px;color:${CODE_GREEN};margin-bottom:12px;opacity:${guaranteeAlpha}">
+        ✓ Гарантирует: нет чужих незакоммиченных изменений
+      </div>
+      <div style="font-size:22px;color:${ACCENT};opacity:${noGuaranteeAlpha}">
+        ✗ НЕ гарантирует: данные не изменятся между твоим SELECT и UPDATE
+      </div>
+    `;
+
+    // Ghost overlay — race window from scene 2 (4.5–5.5)
+    const ghostAlpha = clampMap(t, 4.5, 5.0, 0, 0.25);
+    const ghostEl = ensureChild(el, 'ghost', 'div');
+    ghostEl.style.cssText = `
+      position:absolute; top:50px; left:50%; transform:translateX(-50%);
+      width:800px; height:500px; opacity:${ghostAlpha};
+      border:2px dashed ${ACCENT}; border-radius:12px;
+      display:flex; align-items:center; justify-content:center;
+    `;
+    ghostEl.innerHTML = `
+      <span style="font-size:48px;color:${ACCENT};opacity:0.6;font-family:${MONO}">
+        SELECT … UPDATE window
+      </span>
+    `;
+
+    // Arrow connecting "НЕ гарантирует" → ghost (4.8–5.5)
+    const arrowAlpha = clampMap(t, 4.8, 5.1, 0, 1);
+    const arrowEl = ensureChild(el, 'arrow', 'div');
+    arrowEl.style.cssText = `
+      position:absolute; top:780px; left:50%; transform:translateX(-50%);
+      font-size:40px; opacity:${arrowAlpha}; color:${ACCENT};
+    `;
+    arrowEl.textContent = '↑';
+  }
+});
+
+// Scene 4: Scaffold — "Как это работает внутри" (17–22s)
+SCENES.push({
+  start: 17, end: 22,
+  render(t) {
+    const el = ensureLayer('scene4');
+
+    // Title (0–5)
+    const titleAlpha = clampMap(t, 0, 0.4, 0, 1);
+    const titleEl = ensureChild(el, 'title', 'div');
+    setText(titleEl, 'Как это работает внутри', {
+      fontSize: 36, fontWeight: 600, color: TEXT,
+      top: '120px', width: '100%', textAlign: 'center',
+      opacity: titleAlpha, letterSpacing: '0.03em',
+    });
+
+    // DB icon (0.6–5)
+    const dbAlpha = clampMap(t, 0.6, 0.9, 0, 1);
+    const dbEl = ensureChild(el, 'db-icon', 'div');
+    dbEl.style.cssText = `
+      position:absolute; top:280px; left:50%; transform:translateX(-50%);
+      width:120px; height:140px; opacity:${dbAlpha};
+    `;
+    dbEl.innerHTML = `
+      <svg width="120" height="140" viewBox="0 0 120 140">
+        <ellipse cx="60" cy="20" rx="55" ry="18" fill="none" stroke="${TEXT_DIM}" stroke-width="3"/>
+        <path d="M5 20 L5 120 A55 18 0 0 0 115 120 L115 20" fill="none" stroke="${TEXT_DIM}" stroke-width="3"/>
+        <ellipse cx="60" cy="80" rx="55" ry="18" fill="none" stroke="${TEXT_DIM}" stroke-width="2" stroke-dasharray="6 4"/>
+      </svg>
+    `;
+
+    // Two snapshots (1.5–5)
+    function renderSnapshot(id, side, balance, isFrozen, freezeT, morphBalance, morphT) {
+      const snapEl = ensureChild(el, id, 'div');
+      const snapAlpha = clampMap(t, 1.5, 1.8, 0, 1);
+      const left = side === 'left' ? '120px' : '580px';
+
+      let displayBalance = balance;
+      if (t >= morphT && !isFrozen) {
+        const progress = clampMap(t, morphT, morphT + 0.8, 0, 1);
+        displayBalance = Math.round(balance + (morphBalance - balance) * easeOut(progress));
+      }
+
+      // Freeze indicator
+      let borderColor = TEXT_DIM;
+      if (isFrozen && t >= freezeT) {
+        borderColor = ACCENT;
+      }
+
+      snapEl.style.cssText = `
+        position:absolute; top:500px; left:${left}; width:320px;
+        opacity:${snapAlpha};
+        border:2px solid ${borderColor}; border-radius:10px;
+        padding:20px; text-align:center;
+        background:rgba(255,255,255,0.02);
+        transition:border-color 0.3s;
+      `;
+
+      const frozenLabel = (isFrozen && t >= freezeT) 
+        ? `<div style="font-size:18px;color:${ACCENT};margin-top:12px;font-weight:700">ЗАМОРОЖЕН</div>` 
+        : '';
+
+      const label = side === 'left' ? 'Снепшот T1' : 'Снепшот T2';
+
+      snapEl.innerHTML = `
+        <div style="font-size:20px;color:${TEXT_DIM};margin-bottom:12px">${label}</div>
+        <div style="font-size:64px;font-weight:900;color:${TEXT};font-family:${MONO}">${displayBalance} ₽</div>
+        ${frozenLabel}
+      `;
+    }
+
+    // T1: starts at 500, morphs to 200 at t=3.0
+    renderSnapshot('snap-t1', 'left', 500, false, 0, 200, 3.0);
+    // T2: stays at 500, FROZEN at t=3.2
+    renderSnapshot('snap-t2', 'right', 500, true, 3.2, 0, 99);
+
+    // T2 writes 100 based on stale snapshot (3.8–5)
+    const writeAlpha = clampMap(t, 3.8, 4.1, 0, 1);
+    const writeEl = ensureChild(el, 'write-label', 'div');
+    setText(writeEl, 'T2 пишет 100 на основе устаревшего снепшота →', {
+      fontSize: 24, color: ACCENT, fontWeight: 600,
+      top: '780px', width: '100%', textAlign: 'center',
+      opacity: writeAlpha,
+    });
+
+    // Final balance = 100 (4.3–5)
+    const finalAlpha = clampMap(t, 4.3, 4.6, 0, 1);
+    const finalEl = ensureChild(el, 'final-100', 'div');
+    finalEl.style.cssText = `
+      position:absolute; top:860px; width:100%; text-align:center; opacity:${finalAlpha};
+    `;
+    finalEl.innerHTML = `
+      <span style="font-size:80px;font-weight:900;color:${TEXT};font-family:${MONO}">= 100 ₽</span>
+    `;
+  }
+});
+
+// Scene 5: Resolve — "Consistency — это твой выбор" (22–26s)
+SCENES.push({
+  start: 22, end: 26,
+  render(t) {
+    const el = ensureLayer('scene5');
+
+    // "Consistency — это не магия." (0–2)
+    const line1Alpha = clampMap(t, 0, 0.5, 0, 1);
+    const line1El = ensureChild(el, 'line1', 'div');
+    setText(line1El, 'Consistency — это не магия.', {
+      fontSize: 48, fontWeight: 900, color: TEXT,
+      top: '500px', width: '100%', textAlign: 'center',
+      opacity: line1Alpha, letterSpacing: '0.02em',
+    });
+
+    // "Это твой выбор." (1.2–3)
+    const line2Alpha = clampMap(t, 1.2, 1.6, 0, 1);
+    const line2El = ensureChild(el, 'line2', 'div');
+    setText(line2El, 'Это твой выбор.', {
+      fontSize: 56, fontWeight: 900, color: CODE_GREEN,
+      top: '620px', width: '100%', textAlign: 'center',
+      opacity: line2Alpha, letterSpacing: '0.03em',
+    });
+
+    // Three isolation levels (2.0–3.5)
+    const levelsAlpha = clampMap(t, 2.0, 2.4, 0, 1);
+    const levelsEl = ensureChild(el, 'levels', 'div');
+    levelsEl.style.cssText = `
+      position:absolute; top:800px; left:50%; transform:translateX(-50%);
+      width:700px; opacity:${levelsAlpha};
+    `;
+
+    const isoLevels = ['READ COMMITTED', 'REPEATABLE READ', 'SERIALIZABLE'];
+    let levelsHTML = '';
+    for (let i = 0; i < isoLevels.length; i++) {
+      const lvlAlpha = clampMap(t, 2.2 + i * 0.15, 2.5 + i * 0.15, 0, 1);
+      const isGreen = i === 2; // SERIALIZABLE highlighted
+      levelsHTML += `
+        <div style="padding:16px 24px;margin-bottom:8px;
+          font-family:${MONO};font-size:26px;text-align:center;
+          color:${isGreen ? CODE_GREEN : TEXT_DIM};opacity:${lvlAlpha};
+          letter-spacing:0.05em">
+          ${isoLevels[i]}
+        </div>`;
+    }
+    levelsEl.innerHTML = levelsHTML;
+
+    // Match cut: code from scene 1 returns (3.0–4.0)
+    const echoAlpha = clampMap(t, 3.0, 3.5, 0, 1);
+    const echoEl = ensureChild(el, 'echo-code', 'div');
+    echoEl.style.cssText = `
+      position:absolute; top:1130px; left:50%; transform:translateX(-50%);
+      font-family:${MONO}; font-size:22px; line-height:1.6;
+      text-align:left; white-space:pre; opacity:${echoAlpha}; color:${CODE_GREEN};
+    `;
+    echoEl.innerHTML = `BEGIN;
+SELECT balance
+UPDATE balance
+COMMIT;`;
+
+    // "Теперь ты знаешь, что между ними." (3.5–4.0)
+    const knowAlpha = clampMap(t, 3.5, 3.8, 0, 1);
+    const knowEl = ensureChild(el, 'know', 'div');
+    setText(knowEl, 'Теперь ты знаешь, что между ними.', {
+      fontSize: 28, color: TEXT_DIM, fontWeight: 500,
+      top: '1500px', width: '100%', textAlign: 'center',
+      opacity: knowAlpha, fontStyle: 'italic',
+    });
+  }
+});
+
+// ═══════════════════════════════════════════
+// HELPERS
+// ═══════════════════════════════════════════
+
+function clampMap(t, t0, t1, out0, out1) {
+  if (t <= t0) return out0;
+  if (t >= t1) return out1;
+  const progress = (t - t0) / (t1 - t0);
+  return out0 + (out1 - out0) * progress;
+}
+
+function easeOut(t) {
+  return 1 - Math.pow(1 - t, 3);
+}
+
+function ensureLayer(id) {
+  let el = document.getElementById(id);
+  if (!el) {
+    el = document.createElement('div');
+    el.id = id;
+    el.style.cssText = 'position:absolute;inset:0;';
+    canvas.appendChild(el);
+  }
+  return el;
+}
+
+function ensureChild(parent, id, tag) {
+  let el = document.getElementById(id);
+  if (!el) {
+    el = document.createElement(tag);
+    el.id = id;
+    parent.appendChild(el);
+  }
+  return el;
+}
+
+function setText(el, text, style) {
+  el.textContent = text;
+  const css = [];
+  for (const [key, val] of Object.entries(style)) {
+    const prop = key.replace(/([A-Z])/g, '-$1').toLowerCase();
+    css.push(`${prop}:${val}`);
+  }
+  el.style.cssText = 'position:absolute;' + css.join(';');
+}
+
+// ═══════════════════════════════════════════
+// RENDER LOOP (pitfalls §12 starter template)
+// ═══════════════════════════════════════════
+
+let time = 0;
+let playing = false;
+let lastTick = null;
+const fired = new Set();
+
+function render(globalT) {
+  // Determine which scenes are active and render them
+  // Scenes that are past: hide. Scenes that are future: hide.
+  // Scenes that are active: render with local time.
+  // Overlap window: 0.3s cross-fade between consecutive scenes.
+  const OVERLAP = 0.3;
+
+  for (let i = 0; i < SCENES.length; i++) {
+    const scene = SCENES[i];
+    const layer = ensureLayer('scene' + (i + 1));
+
+    const sceneStart = scene.start;
+    const sceneEnd = scene.end;
+
+    // Scene visibility with cross-fade
+    let alpha = 1;
+
+    // Fade in: overlap with previous scene
+    if (i > 0) {
+      const prevEnd = SCENES[i - 1].end;
+      if (globalT < sceneStart + OVERLAP && globalT >= sceneStart) {
+        alpha = clampMap(globalT, sceneStart, sceneStart + OVERLAP, 0, 1);
+      }
+    }
+
+    // Fade out: overlap with next scene
+    if (i < SCENES.length - 1) {
+      const nextStart = SCENES[i + 1].start;
+      if (globalT > sceneEnd - OVERLAP && globalT <= sceneEnd) {
+        alpha = clampMap(globalT, sceneEnd - OVERLAP, sceneEnd, 1, 0);
+      }
+    }
+
+    if (globalT < sceneStart - OVERLAP || globalT > sceneEnd + OVERLAP) {
+      layer.style.display = 'none';
+      continue;
+    }
+
+    layer.style.display = 'block';
+    layer.style.opacity = alpha;
+
+    // Render scene with local time
+    const localT = Math.max(0, Math.min(sceneEnd - sceneStart, globalT - sceneStart));
+    if (globalT >= sceneStart && globalT <= sceneEnd) {
+      scene.render(localT);
+    }
+  }
+}
+
+function tick(now) {
+  if (lastTick === null) {
+    lastTick = now;
+    window.__ready = true;
+    render(0);
+    requestAnimationFrame(tick);
+    return;
+  }
+
+  const dt = (now - lastTick) / 1000;
+  lastTick = now;
+
+  if (playing) {
+    let t = time + dt;
+    if (t >= DURATION) {
+      t = window.__recording ? DURATION - 0.001 : 0;
+      if (!window.__recording) fired.clear();
+    }
+    time = t;
+    render(time);
+  }
+
+  requestAnimationFrame(tick);
+}
+
+// Boot: wait for fonts, then start
+document.fonts.ready.then(() => {
+  render(0);
+  playing = true;
+  requestAnimationFrame(tick);
+});
+
+// Seek interface for render-video.js
+window.__seek = (t) => { fired.clear(); time = t; lastTick = null; render(t); };
+</script>
+</body>
+</html>

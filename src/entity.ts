@@ -147,16 +147,43 @@ function resolveAutoSetters<TProps extends { id: string }>(
  * @example Zod
  * ```ts
  * const User = createEntity({
- *   schema: z.object({ id: z.string(), name: z.string() }),
- *   actions: { rename: (draft, name) => { draft.name = name; } },
+ *   schema: z.object({
+ *     id: z.string(),
+ *     name: z.string(),
+ *     status: z.enum(["active", "inactive"]),
+ *     deactivatedAt: z.date().optional(),
+ *   }),
+ *   actions: {
+ *     deactivate: (draft) => {
+ *       draft.status = "inactive";
+ *       draft.deactivatedAt = new Date();
+ *     },
+ *   },
+ *   invariants: [
+ *     (props) => {
+ *       if (props.status === "inactive" && !props.deactivatedAt) {
+ *         throw new Error("inactive user must have deactivatedAt");
+ *       }
+ *     },
+ *   ],
  * });
  * ```
  *
  * @example ArkType
  * ```ts
  * const User = createEntity({
- *   type: type({ id: "string", name: "string" }),
- *   actions: { rename: (draft, name) => { draft.name = name; } },
+ *   type: type({
+ *     id: "string",
+ *     name: "string",
+ *     status: "\"active\" | \"inactive\"",
+ *     "deactivatedAt?": "Date",
+ *   }),
+ *   actions: {
+ *     deactivate: (draft) => {
+ *       draft.status = "inactive";
+ *       draft.deactivatedAt = new Date();
+ *     },
+ *   },
  * });
  * ```
  */

@@ -119,6 +119,66 @@ describe("Entity", () => {
   });
 });
 
+// ── Entity invariants ────────────────────────────────────────────────────
+
+const UserWithInvariants = createEntity({
+  validate: validateUser,
+  actions: {
+    rename: (draft, newName: string) => {
+      draft.name = newName;
+    },
+    setEmail: (draft, email: string) => {
+      draft.email = email;
+    },
+  },
+  invariants: [
+    (props) => {
+      if (props.name.length === 0) throw new Error("name cannot be empty");
+    },
+    (props) => {
+      if (props.email && !props.email.includes("@")) {
+        throw new Error("email must contain @");
+      }
+    },
+  ],
+});
+
+describe("Entity invariants", () => {
+  test("create passes when invariants hold", () => {
+    const user = UserWithInvariants.create({ id: "1", name: "Alice", email: "a@test.com" });
+    expect(user.props.name).toBe("Alice");
+  });
+
+  test("create throws when invariant fails", () => {
+    expect(() =>
+      UserWithInvariants.create({ id: "2", name: "" }),
+    ).toThrow("name cannot be empty");
+  });
+
+  test("action throws when it would violate invariant", () => {
+    const user = UserWithInvariants.create({ id: "3", name: "Bob", email: "b@test.com" });
+    expect(() => user.actions.rename("")).toThrow("name cannot be empty");
+    // state must be unchanged after failed action
+    expect(user.props.name).toBe("Bob");
+  });
+
+  test("action passes when invariants hold", () => {
+    const user = UserWithInvariants.create({ id: "4", name: "Charlie", email: "c@test.com" });
+    user.actions.setEmail("new@test.com");
+    expect(user.props.email).toBe("new@test.com");
+  });
+
+  test("state is rolled back on invariant failure", () => {
+    const user = UserWithInvariants.create({ id: "5", name: "Diana", email: "d@test.com" });
+    try {
+      user.actions.setEmail("invalid");
+    } catch (_) {
+      // invariant failed — email must be the old value
+    }
+    expect(user.props.email).toBe("d@test.com");
+  });
+});
+
 // ── ArkType mode ─────────────────────────────────────────────────────────
 
 import { type } from "arktype";

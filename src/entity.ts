@@ -46,6 +46,14 @@ export interface EntityConfig<
   actions: TActions;
   /** Derived (computed) getters. */
   computed?: TComputed;
+  /**
+   * Self-contained invariants — business rules that must hold for this
+   * entity's own state. Checked on create() and after every action().
+   *
+   * Unlike Aggregate invariants, these CANNOT reference nested entities
+   * (there are none). For cross-entity consistency, use an Aggregate.
+   */
+  invariants?: Array<(props: TProps) => void>;
 }
 
 type ComputedGetters<TComputed> = TComputed extends Record<string, any>
@@ -133,19 +141,49 @@ function resolveAutoSetters<TProps extends { id: string }>(
  * - `type` — ArkType (fastest, callable)
  * - `validate` — any custom function
  *
+ * Self-contained invariants are checked on `create()` and after every action.
+ * For cross-entity invariants, use {@link createAggregate}.
+ *
  * @example Zod
  * ```ts
  * const User = createEntity({
- *   schema: z.object({ id: z.string(), name: z.string() }),
- *   actions: { rename: (draft, name) => { draft.name = name; } },
+ *   schema: z.object({
+ *     id: z.string(),
+ *     name: z.string(),
+ *     status: z.enum(["active", "inactive"]),
+ *     deactivatedAt: z.date().optional(),
+ *   }),
+ *   actions: {
+ *     deactivate: (draft) => {
+ *       draft.status = "inactive";
+ *       draft.deactivatedAt = new Date();
+ *     },
+ *   },
+ *   invariants: [
+ *     (props) => {
+ *       if (props.status === "inactive" && !props.deactivatedAt) {
+ *         throw new Error("inactive user must have deactivatedAt");
+ *       }
+ *     },
+ *   ],
  * });
  * ```
  *
  * @example ArkType
  * ```ts
  * const User = createEntity({
- *   type: type({ id: "string", name: "string" }),
- *   actions: { rename: (draft, name) => { draft.name = name; } },
+ *   type: type({
+ *     id: "string",
+ *     name: "string",
+ *     status: "\"active\" | \"inactive\"",
+ *     "deactivatedAt?": "Date",
+ *   }),
+ *   actions: {
+ *     deactivate: (draft) => {
+ *       draft.status = "inactive";
+ *       draft.deactivatedAt = new Date();
+ *     },
+ *   },
  * });
  * ```
  */
@@ -169,6 +207,13 @@ export function createEntity<
 
     static create(data: unknown): Entity {
       const props = validate(data);
+
+      if (config.invariants) {
+        for (const inv of config.invariants) {
+          inv(props);
+        }
+      }
+
       return new Entity(props);
     }
 
@@ -208,6 +253,13 @@ export function createEntity<
           const current = entityProps.get(this) as TProps;
           const draft = { ...current } as TProps;
           fn(draft, ...args);
+
+          if (config.invariants) {
+            for (const inv of config.invariants) {
+              inv(draft);
+            }
+          }
+
           entityProps.set(this, draft);
         };
       }
